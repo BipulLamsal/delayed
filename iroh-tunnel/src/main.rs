@@ -35,6 +35,9 @@ struct Cli {
 enum Cmd {
     /// Start OpenCode and the tunnel together (run this on the host).
     ///
+    /// Claude Agent models (`claude-agent/*`) run this machine's Claude Code
+    /// login, so run `claude auth login` here before sharing those.
+    ///
     /// Password comes from DELAYED_SECRET or OPENCODE_PASSWORD, else
     /// .server-password (created on first run).
     Host {

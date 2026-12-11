@@ -35,6 +35,71 @@ pub(crate) struct HostOpts {
 
 const PASSWORD_FILE: &str = ".server-password";
 
+/// Warn before sharing when a limit cannot work, and check the Claude Code
+/// install that `claude-agent` models will use.
+fn preflight(users: &Users) {
+    for u in users.all() {
+        if u.daily_usd.is_some() && u.claude_agent_only() {
+            eprintln!(
+                "warning: {} has daily_usd, but claude-agent sessions report no cost; \
+                 that limit will never trigger. Use daily_tokens or prompts_per_minute.",
+                u.name
+            );
+        }
+    }
+    if users.all().any(|u| u.uses_claude_agent()) {
+        check_claude_code();
+    }
+}
+
+/// The minimum Claude Code version the `claude-agent` provider accepts.
+const MIN_CLAUDE: (u64, u64, u64) = (2, 1, 248);
+
+fn check_claude_code() {
+    let bin = env::var("OPENCODE_CLAUDE_PATH").unwrap_or_else(|_| "claude".into());
+    let out = match std::process::Command::new(&bin).arg("--version").output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "warning: users may pick claude-agent models, but `{bin}` was not found.\n\
+                 Install Claude Code and run `claude auth login` on this machine, or start\n\
+                 `delayed host` with OPENCODE_CLAUDE_PATH=/path/to/claude."
+            );
+            return;
+        }
+        Err(e) => {
+            eprintln!("warning: could not run `{bin} --version`: {e}");
+            return;
+        }
+    };
+    if !out.status.success() {
+        eprintln!("warning: `{bin} --version` failed; is Claude Code installed correctly?");
+        return;
+    }
+    if let Some(v) = parse_version(&String::from_utf8_lossy(&out.stdout)) {
+        if v < MIN_CLAUDE {
+            eprintln!(
+                "warning: Claude Code {}.{}.{} is older than {}.{}.{}; run `claude update`.",
+                v.0, v.1, v.2, MIN_CLAUDE.0, MIN_CLAUDE.1, MIN_CLAUDE.2
+            );
+        }
+    }
+}
+
+/// The first dotted version in `s`, e.g. "2.1.248 (Claude Code)".
+fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = s[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let mut parts = digits.split('.').filter(|p| !p.is_empty());
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
 /// Env wins, else reuse `.server-password`, else generate and save one.
 fn host_password() -> Result<String> {
     for var in ["DELAYED_SECRET", "OPENCODE_PASSWORD"] {
@@ -102,6 +167,7 @@ pub(crate) async fn host(o: HostOpts) -> Result<()> {
         Users::single_admin("owner", &password)
     };
     let user_count = users.all().count();
+    preflight(&users);
 
     println!("starting OpenCode on {target} ...");
     let mut child = spawn_opencode(o.opencode.as_deref(), o.port, &password)?;
@@ -186,4 +252,20 @@ To let other people in with their own limits: delayed add-user NAME",
     // Graceful close waits for peers; don't let a silent one hold up exit.
     let _ = tokio::time::timeout(Duration::from_secs(2), ep.close()).await;
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_version, MIN_CLAUDE};
+
+    #[test]
+    fn parses_claude_versions() {
+        assert_eq!(parse_version("2.1.248 (Claude Code)"), Some((2, 1, 248)));
+        assert_eq!(parse_version("2.1.248"), Some((2, 1, 248)));
+        assert_eq!(parse_version("v2.1"), Some((2, 1, 0)));
+        assert_eq!(parse_version("no version here"), None);
+
+        assert!(parse_version("2.1.247").unwrap() < MIN_CLAUDE);
+        assert!(parse_version("2.1.248").unwrap() >= MIN_CLAUDE);
+    }
 }

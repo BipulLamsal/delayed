@@ -4,17 +4,20 @@
 //! [[user]]
 //! name = "alice"
 //! token = "…"                          # `delayed add-user alice` makes one
-//! models = ["anthropic/claude-sonnet-*"]
-//! default_model = "anthropic/claude-sonnet-5-5"
+//! models = ["claude-agent/*"]          # this machine's Claude Code login
+//! default_model = "claude-agent/opus"
 //! variants = ["low", "medium"]         # effort levels allowed
-//! daily_tokens = 2_000_000
-//! daily_usd = 5.0
+//! daily_tokens = 2_000_000             # the cap that works for a plan
 //! prompts_per_minute = 6
 //! workdir = "/home/me/shared/alice"
 //! shell = false                        # terminal / shell routes
 //! files = false                        # direct file-browser routes
 //! permissions = [{ action = "bash", resource = "*", effect = "ask" }]
 //! ```
+//!
+//! `claude-agent/*` runs the host's `claude auth login` on this machine. To
+//! lend a plain Anthropic API key instead, use `anthropic/claude-*`; that
+//! provider reports cost, so `daily_usd` works there.
 
 use std::{
     collections::HashMap,
@@ -39,6 +42,7 @@ pub(crate) struct User {
     #[serde(default)]
     pub blocked: bool,
     /// Allowed models as `provider/model`; `*` is a wildcard. Empty = any.
+    /// `claude-agent/*` is this machine's Claude Code login.
     #[serde(default)]
     pub models: Vec<String>,
     /// Model used when a session is created without one.
@@ -47,6 +51,9 @@ pub(crate) struct User {
     #[serde(default)]
     pub variants: Vec<String>,
     pub daily_tokens: Option<u64>,
+    /// Daily spend cap. Only providers that report cost can trip this;
+    /// subscription logins such as `claude-agent` report none, so use
+    /// `daily_tokens` for them.
     pub daily_usd: Option<f64>,
     pub prompts_per_minute: Option<u32>,
     /// Every request from this user runs in this directory.
@@ -75,6 +82,23 @@ impl User {
         }
         let v = variant.unwrap_or("default");
         self.variants.iter().any(|p| glob(p, v))
+    }
+
+    /// Whether this user may run the host's Claude Code login.
+    pub fn uses_claude_agent(&self) -> bool {
+        let is_agent = |m: &str| m == "claude-agent" || m.starts_with("claude-agent/");
+        self.models.iter().any(|m| is_agent(m))
+            || self.default_model.as_deref().is_some_and(is_agent)
+    }
+
+    /// True when every model this user may pick is a Claude subscription
+    /// model, so no request can ever report cost.
+    pub fn claude_agent_only(&self) -> bool {
+        !self.models.is_empty()
+            && self
+                .models
+                .iter()
+                .all(|m| m == "claude-agent" || m.starts_with("claude-agent/"))
     }
 }
 
@@ -186,9 +210,10 @@ pub(crate) fn add_user(path: &Path, name: &str) -> Result<String> {
         "{sep}[[user]]
 name = \"{name}\"
 token = \"{token}\"
-# models = [\"anthropic/claude-sonnet-*\"]
-# default_model = \"anthropic/claude-sonnet-5-5\"
-# variants = [\"low\", \"medium\"]
+# models = [\"claude-agent/*\"]      # this machine's Claude Code login
+# default_model = \"claude-agent/opus\"
+# For an Anthropic API key instead: [\"anthropic/claude-*\"]
+# variants = [\"low\", \"medium\", \"high\"]
 daily_tokens = 1_000_000
 prompts_per_minute = 6
 # workdir = \"/path/they/may/work/in\"
@@ -209,7 +234,7 @@ files = false
 
 #[cfg(test)]
 mod tests {
-    use super::glob;
+    use super::{glob, User};
 
     #[test]
     fn globs() {
@@ -220,5 +245,34 @@ mod tests {
         assert!(glob("low", "low"));
         assert!(!glob("low", "lower"));
         assert!(!glob("a*a", "a"));
+    }
+
+    fn user(models: &[&str], default_model: Option<&str>) -> User {
+        User {
+            name: "alice".into(),
+            token: "0123456789abcdef".into(),
+            models: models.iter().map(|m| m.to_string()).collect(),
+            default_model: default_model.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn detects_claude_agent_models() {
+        let plan = user(&["claude-agent/*"], Some("claude-agent/opus"));
+        assert!(plan.uses_claude_agent());
+        assert!(plan.claude_agent_only());
+
+        let mixed = user(&["claude-agent/*", "anthropic/*"], None);
+        assert!(mixed.uses_claude_agent());
+        assert!(!mixed.claude_agent_only());
+
+        let key = user(&["anthropic/*"], None);
+        assert!(!key.uses_claude_agent());
+        assert!(!key.claude_agent_only());
+
+        let any = user(&[], Some("claude-agent/sonnet"));
+        assert!(any.uses_claude_agent());
+        assert!(!any.claude_agent_only());
     }
 }
