@@ -277,6 +277,25 @@ impl Gate {
         inner.state_dirty = true;
     }
 
+    /// Charge tokens directly to a user (used by the model relay, which has no
+    /// OpenCode session to read totals from).
+    pub fn charge(&self, name: &str, tokens: u64, usd: f64) {
+        if tokens == 0 && usd == 0.0 {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let u = inner.p.usage.entry(name.into()).or_default();
+        if u.day != today() {
+            *u = Usage {
+                day: today(),
+                ..Default::default()
+            };
+        }
+        u.tokens += tokens;
+        u.usd += usd;
+        inner.state_dirty = true;
+    }
+
     pub fn usage(&self, name: &str) -> Usage {
         let inner = self.inner.lock().unwrap();
         match inner.p.usage.get(name) {

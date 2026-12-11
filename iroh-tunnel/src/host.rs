@@ -87,7 +87,7 @@ fn check_claude_code() {
 }
 
 /// The first dotted version in `s`, e.g. "2.1.248 (Claude Code)".
-fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     let start = s.find(|c: char| c.is_ascii_digit())?;
     let digits: String = s[start..]
         .chars()
@@ -101,7 +101,7 @@ fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// Env wins, else reuse `.server-password`, else generate and save one.
-fn host_password() -> Result<String> {
+pub(crate) fn host_password() -> Result<String> {
     for var in ["DELAYED_SECRET", "OPENCODE_PASSWORD"] {
         if let Ok(v) = env::var(var) {
             if !v.is_empty() {

@@ -14,6 +14,7 @@ mod gate;
 mod host;
 mod identity;
 mod proxy;
+mod relay;
 mod serve;
 
 use std::{net::SocketAddr, path::PathBuf};
@@ -91,6 +92,43 @@ enum Cmd {
         secret_key: PathBuf,
     },
 
+    /// Serve an Anthropic-compatible model API over iroh (the other machine's
+    /// OpenCode keeps its own tools, files and builds).
+    ///
+    /// Backed by this machine's Claude Code login (`claude auth login`) or
+    /// ANTHROPIC_API_KEY. Friends connect with `delayed connect` and point a
+    /// custom provider at http://127.0.0.1:4097. Nothing runs on this machine
+    /// except the model request.
+    Relay {
+        /// This machine's iroh key file.
+        #[arg(long, default_value = ".iroh-secret")]
+        secret_key: PathBuf,
+        /// Where to write the ticket for the other machine.
+        #[arg(long, default_value = "iroh-ticket.json")]
+        ticket_out: PathBuf,
+        /// People allowed in, their tokens, models and limits.
+        #[arg(long, default_value = "delayed.toml")]
+        users: PathBuf,
+        /// Request log (JSON lines).
+        #[arg(long, default_value = "delayed-relay-log.jsonl")]
+        log: PathBuf,
+        /// Usage and block state, kept across restarts.
+        #[arg(long, default_value = "delayed-relay-state.json")]
+        state: PathBuf,
+        /// Also serve plain HTTP here (requires x-api-key). Useful for testing.
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+        /// Port of the dashboard on 127.0.0.1 (0 turns it off).
+        #[arg(long, default_value_t = 0)]
+        dashboard_port: u16,
+        /// Anthropic API base URL.
+        #[arg(long, default_value = "https://api.anthropic.com")]
+        upstream: String,
+        /// Claude Code credentials file (default: ~/.claude/.credentials.json).
+        #[arg(long)]
+        credentials: Option<PathBuf>,
+    },
+
     /// Tunnel only, to a server you started yourself.
     Serve {
         /// Shared secret clients must present.
@@ -146,6 +184,30 @@ async fn main() -> Result<()> {
             listen,
             secret_key,
         } => connect::connect(secret_key, listen, ticket, token_from(&secret)).await,
+        Cmd::Relay {
+            secret_key,
+            ticket_out,
+            users,
+            log,
+            state,
+            listen,
+            dashboard_port,
+            upstream,
+            credentials,
+        } => {
+            relay::relay(relay::RelayOpts {
+                secret_key,
+                ticket_out,
+                users,
+                log,
+                state,
+                listen,
+                dashboard_port,
+                upstream,
+                credentials,
+            })
+            .await
+        }
         Cmd::Serve {
             secret,
             target,
