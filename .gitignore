@@ -6,3 +6,5 @@ iroh-tunnel/target/
 delayed.toml
 delayed-state.json
 delayed-log.jsonl
+delayed-relay-state.json
+delayed-relay-log.jsonl

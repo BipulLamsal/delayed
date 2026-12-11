@@ -19,9 +19,14 @@ tunnel, as if the server were local.
 Optionally, the host can let **several people** in, each with their own
 token, model and spend limits, and watch everything on a live dashboard.
 
+Or share **only the model**: `delayed relay` serves an Anthropic-compatible
+API over the same tunnel. The other machine runs its own OpenCode, with its
+own files, tools and builds, and nothing runs on the host but the model call.
+
 - [Quick start](#quick-start)
 - [Architecture](#architecture)
 - [Multiple people](#multiple-people)
+- [Model relay](#model-relay)
 - [Dashboard](#dashboard)
 - [Reference](#reference)
 - [Security](#security)
@@ -145,6 +150,7 @@ sequenceDiagram
 | `dashboard.rs`, `dashboard.html` | The host's web dashboard |
 | `connect.rs` | `delayed connect`: local TCP port → iroh |
 | `serve.rs` | `delayed serve`: plain tunnel to any local port, no rules |
+| `relay.rs` | `delayed relay`: Anthropic-compatible `/v1/messages` over iroh, with the same people, model rules and limits |
 | `identity.rs` | Key files, tickets, tokens, iroh endpoint setup |
 
 **Design notes**
@@ -232,6 +238,96 @@ those sessions; use `daily_tokens`.
 | 🚫 Host settings | Credentials, integrations, config, plugins, MCP servers, imports |
 | 🚫 Shell and files | Unless you set `shell = true` / `files = true` |
 
+## Model relay
+
+`delayed relay` shares the model and nothing else. The host forwards
+Anthropic API requests upstream; the other machine keeps its own OpenCode,
+working folder, shell and tools. Nothing from the other machine is executed on
+the host.
+
+```mermaid
+flowchart LR
+  subgraph client["Other machine"]
+    oc["opencode<br>(own files, tools)"] -->|"Anthropic API<br>127.0.0.1:4097"| con["delayed connect"]
+  end
+  subgraph host["Host machine"]
+    rel["delayed relay<br>auth · model rules · limits"]
+  end
+  con ==>|"iroh QUIC"| rel
+  rel -->|"HTTPS"| api["api.anthropic.com"]
+```
+
+**On the host**, with an API key you are allowed to share:
+
+```sh
+export ANTHROPIC_API_KEY=sk-ant-...
+delayed add-user alice          # optional: per-person tokens and limits
+delayed relay                   # writes iroh-ticket.json
+```
+
+**On the other machine**, with the ticket in the current folder:
+
+```sh
+delayed connect --secret <token> --listen 127.0.0.1:4097   # leave running
+```
+
+Then add a provider to that machine's `opencode.json` and pick its models with
+`/models`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "delayed": {
+      "npm": "@ai-sdk/anthropic",
+      "name": "delayed relay",
+      "options": {
+        "baseURL": "http://127.0.0.1:4097/v1",
+        "apiKey": "{env:DELAYED_TOKEN}"
+      },
+      "models": {
+        "claude-sonnet-5-5": {},
+        "claude-opus-5-5": {}
+      }
+    }
+  }
+}
+```
+
+`apiKey` is the same token given to `--secret` (here read from
+`DELAYED_TOKEN`). The relay serves `POST /v1/messages`,
+`POST /v1/messages/count_tokens` and `GET /v1/models`, with or without the
+`/v1` prefix.
+
+**People and limits** come from the same `delayed.toml` as `delayed host`.
+Without it the relay runs in single-user mode with the host secret
+(`.server-password`, `DELAYED_SECRET` or `OPENCODE_PASSWORD`). In the relay:
+
+- `models` match bare Anthropic IDs (`claude-sonnet-*`); a provider prefix
+  such as `delayed/claude-sonnet-*` is also accepted. `GET /v1/models` lists
+  only the ones each person may use.
+- `daily_tokens`, `prompts_per_minute` and `blocked` apply. Tokens are counted
+  from each response's `usage`, streamed or not.
+- `daily_usd`, `variants`, `workdir`, `shell`, `files` and `permissions` do
+  nothing: there is no cost reported and no session or tools on the host.
+
+**Credentials**, first match wins: `ANTHROPIC_API_KEY`, then
+`CLAUDE_CODE_OAUTH_TOKEN`, then the Claude Code login in
+`~/.claude/.credentials.json` (`--credentials` to point elsewhere), refreshed
+as it expires.
+
+> [!WARNING]
+> Without `ANTHROPIC_API_KEY` the relay presents this machine's Claude Code
+> subscription login as Claude Code. Every request spends that one person's
+> plan, and letting anyone else use it breaks Anthropic's terms (see
+> [Terms of use](#terms-of-use)); it can get the account restricted. Use an API
+> key whenever someone other than you connects.
+
+**Dashboard and testing:** `--dashboard-port 4100` turns on the same
+dashboard as `delayed host` (off by default). `--listen 127.0.0.1:4098` also
+serves plain HTTP without iroh, authenticated by `x-api-key` or
+`Authorization: Bearer`, which is handy for `curl`.
+
 ## Dashboard
 
 While the host runs, open **http://127.0.0.1:4100** on the host.
@@ -254,6 +350,7 @@ line) for your own tools.
 | `delayed add-user NAME` | host | Add a person to `delayed.toml`, print their token |
 | `delayed connect --secret S` | other machine | Local port → host over iroh |
 | `delayed serve --secret S` | host | Plain tunnel to a server you started yourself (`--target`) |
+| `delayed relay` | host | Share only the model as an Anthropic-compatible API ([Model relay](#model-relay)) |
 
 `delayed <command> --help` lists every flag and its default. The common ones:
 
@@ -264,7 +361,12 @@ line) for your own tools.
 | `host --dashboard-port` | `4100` | `0` turns the dashboard off |
 | `host --opencode` | from PATH | Path to `opencode` |
 | `connect --ticket` | `@iroh-ticket.json` | JSON, `@file` or a path |
-| `connect --listen` | `127.0.0.1:4096` | Local address for `opencode --server` |
+| `connect --listen` | `127.0.0.1:4096` | Local address for `opencode --server` (use `127.0.0.1:4097` for the relay) |
+| `relay --users` | `delayed.toml` | People file; without it, single-user mode |
+| `relay --dashboard-port` | `0` (off) | Dashboard port on 127.0.0.1 |
+| `relay --listen` | none | Extra plain-HTTP address for testing |
+| `relay --upstream` | `https://api.anthropic.com` | Anthropic API base URL |
+| `relay --credentials` | `~/.claude/.credentials.json` | Claude Code login, when no API key is set |
 
 **Files** (in the folder you run from; all are git-ignored):
 
@@ -276,6 +378,8 @@ line) for your own tools.
 | `delayed.toml` | host | People, tokens, limits | Never |
 | `delayed-state.json` | host | Usage, session owners, blocks | No |
 | `delayed-log.jsonl` | host | Request log, including prompts | No |
+| `delayed-relay-state.json` | host | Relay usage and blocks | No |
+| `delayed-relay-log.jsonl` | host | Relay request log (model, tokens; no prompt text) | No |
 
 The password can also come from `DELAYED_SECRET` or `OPENCODE_PASSWORD`, and
 `--secret` from `DELAYED_SECRET`.
@@ -294,6 +398,8 @@ The password can also come from `DELAYED_SECRET` or `OPENCODE_PASSWORD`, and
 - **The agent runs on the host.** Whoever you let in can have OpenCode edit
   files and run commands on your machine, within its tools. Use `workdir` and
   `permissions`, and only add people you trust.
+- **The relay runs nothing.** It forwards model requests only; tool calls
+  execute on the other machine.
 - **Limits are checked before each prompt.** Usage is counted from what OpenCode
   reports, so the prompt that crosses a limit still finishes.
 
