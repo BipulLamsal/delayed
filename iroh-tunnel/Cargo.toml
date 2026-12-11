@@ -1,0 +1,20 @@
+[package]
+name = "iroh-tunnel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[[bin]]
+name = "delayed"
+path = "src/main.rs"
+
+[dependencies]
+iroh = "1.7"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+sha2 = "0.10"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4.6.10", features = ["derive", "env"] }

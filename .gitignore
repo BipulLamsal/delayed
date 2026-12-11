@@ -1,0 +1,5 @@
+.server-password
+.iroh-secret
+.iroh-secret-client
+iroh-ticket.json
+iroh-tunnel/target/
