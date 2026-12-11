@@ -157,7 +157,8 @@ sequenceDiagram
 
 - **Identity:** each side has a key file (`.iroh-secret`, `.iroh-secret-client`),
   so its endpoint ID survives restarts. The ticket is that ID plus the relay
-  and current addresses.
+  and current addresses; the bare ID alone is also enough, since iroh looks
+  the rest up.
 - **Auth:** every stream opens with `sha256(token)`. The host looks the hash up.
   An unknown or blocked token is dropped before any HTTP is read. OpenCode's own
   password never leaves the host: the gateway adds it to each request.
@@ -257,19 +258,30 @@ flowchart LR
   rel -->|"HTTPS"| api["api.anthropic.com"]
 ```
 
-**On the host**, with an API key you are allowed to share:
+Setup takes three steps.
+
+**1. On the host**, with an API key you are allowed to share:
 
 ```sh
 export ANTHROPIC_API_KEY=sk-ant-...
-delayed add-user alice          # optional: per-person tokens and limits
-delayed relay                   # writes iroh-ticket.json
+delayed add-user alice          # prints alice's token
+delayed relay                   # leave running
 ```
 
-**On the other machine**, with the ticket in the current folder:
+`delayed relay` prints the host id and a ready-made command. The id stays the
+same across restarts, so send it once.
+
+**2. Send the other person** the host id and their token, privately. Nothing
+else: no ticket file.
+
+**3. On the other machine**, connect and leave it running:
 
 ```sh
-delayed connect --secret <token> --listen 127.0.0.1:4097   # leave running
+delayed connect --listen 127.0.0.1:4097 --ticket <host id> --secret <token>
 ```
+
+iroh finds the host from its id, through NATs and firewalls, with no port
+forwarding. (`--ticket` also still takes the JSON from `iroh-ticket.json`.)
 
 Then add a provider to that machine's `opencode.json` and pick its models with
 `/models`:
@@ -360,7 +372,7 @@ line) for your own tools.
 | `host --users` | `delayed.toml` | People file; without it, single-user mode |
 | `host --dashboard-port` | `4100` | `0` turns the dashboard off |
 | `host --opencode` | from PATH | Path to `opencode` |
-| `connect --ticket` | `@iroh-ticket.json` | JSON, `@file` or a path |
+| `connect --ticket` | `@iroh-ticket.json` | Host id, JSON, `@file` or a path |
 | `connect --listen` | `127.0.0.1:4096` | Local address for `opencode --server` (use `127.0.0.1:4097` for the relay) |
 | `relay --users` | `delayed.toml` | People file; without it, single-user mode |
 | `relay --dashboard-port` | `0` (off) | Dashboard port on 127.0.0.1 |

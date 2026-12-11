@@ -81,7 +81,7 @@ enum Cmd {
         /// Your token from the host (or the host password in single-user mode).
         #[arg(long, env = "DELAYED_SECRET", hide_env_values = true)]
         secret: String,
-        /// Ticket: JSON, @file or a file path.
+        /// Ticket: the host id, JSON, @file or a file path.
         #[arg(long, default_value = "@iroh-ticket.json")]
         ticket: String,
         /// Local address to listen on.

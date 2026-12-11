@@ -126,23 +126,22 @@ pub(crate) async fn relay(o: RelayOpts) -> Result<()> {
     } else {
         println!("relay: using ANTHROPIC_API_KEY from the environment");
     }
-    println!("ticket file: {}", o.ticket_out.display());
+    let host_id = ep.id();
+    println!("host id: {host_id}  (stays the same across restarts)");
     if multi {
         println!(
-            "{user_count} user(s) from {}. Give each person the ticket and their own token; on their machine:\n\
-             \x20 delayed connect --secret <their token> --ticket @{} --listen 127.0.0.1:4097\n\
-             \x20 opencode   # provider baseURL http://127.0.0.1:4097, apiKey = their token",
+            "{user_count} user(s) from {}. Send each person this command with their own token:\n\n\
+             \x20 delayed connect --listen 127.0.0.1:4097 --ticket {host_id} --secret <their token>\n\n\
+             Their opencode provider: baseURL http://127.0.0.1:4097/v1, apiKey = their token",
             o.users.display(),
-            o.ticket_out.display()
         );
     } else {
         println!(
-            "single-user mode (no {}). On the other machine:\n\
-             \x20 delayed connect --secret <the host secret> --ticket @{} --listen 127.0.0.1:4097\n\
-             \x20 opencode   # provider baseURL http://127.0.0.1:4097, apiKey = the host secret\n\n\
+            "single-user mode (no {}). On the other machine:\n\n\
+             \x20 delayed connect --listen 127.0.0.1:4097 --ticket {host_id} --secret <the host secret>\n\n\
+             Their opencode provider: baseURL http://127.0.0.1:4097/v1, apiKey = the host secret\n\n\
              To let other people in with their own limits: delayed add-user NAME",
             o.users.display(),
-            o.ticket_out.display()
         );
     }
 

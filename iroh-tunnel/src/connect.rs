@@ -28,7 +28,18 @@ pub(crate) async fn connect(
     } else {
         ticket_arg.clone()
     };
-    let ticket: Ticket = serde_json::from_str(raw.trim()).context("bad ticket JSON")?;
+    let raw = raw.trim();
+    // A bare endpoint id is enough: iroh's address lookup finds the host's
+    // current relay and addresses from it.
+    let ticket: Ticket = if raw.starts_with('{') {
+        serde_json::from_str(raw).context("bad ticket JSON")?
+    } else {
+        Ticket {
+            id: raw.to_string(),
+            relay: None,
+            addrs: Vec::new(),
+        }
+    };
     let addr = addr_from(&ticket)?;
 
     let ep = Arc::new(make_endpoint(&secret_key_path).await?);
