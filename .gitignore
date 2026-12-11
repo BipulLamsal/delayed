@@ -3,3 +3,6 @@
 .iroh-secret-client
 iroh-ticket.json
 iroh-tunnel/target/
+delayed.toml
+delayed-state.json
+delayed-log.jsonl

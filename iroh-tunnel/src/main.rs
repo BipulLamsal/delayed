@@ -7,9 +7,13 @@
 //! over iroh. Both sides must share a secret; the ticket only says *where* the
 //! peer is, the secret is what gets you in.
 
+mod config;
 mod connect;
+mod dashboard;
+mod gate;
 mod host;
 mod identity;
+mod proxy;
 mod serve;
 
 use std::{net::SocketAddr, path::PathBuf};
@@ -46,11 +50,31 @@ enum Cmd {
         /// This machine's iroh key file.
         #[arg(long, default_value = ".iroh-secret")]
         secret_key: PathBuf,
+        /// People allowed in, and their limits. Without it, only you (with the password).
+        #[arg(long, default_value = "delayed.toml")]
+        users: PathBuf,
+        /// Port of the dashboard on 127.0.0.1 (0 turns it off).
+        #[arg(long, default_value_t = 4100)]
+        dashboard_port: u16,
+        /// Request log (JSON lines).
+        #[arg(long, default_value = "delayed-log.jsonl")]
+        log: PathBuf,
+        /// Usage and session ownership, kept across restarts.
+        #[arg(long, default_value = "delayed-state.json")]
+        state: PathBuf,
+    },
+
+    /// Add a person to delayed.toml with a new token, and print the token.
+    AddUser {
+        /// Their name (letters, digits, '-', '_', '.').
+        name: String,
+        #[arg(long, default_value = "delayed.toml")]
+        users: PathBuf,
     },
 
     /// Listen locally and forward to the host over iroh (run this on the other machine).
     Connect {
-        /// Shared secret: the password `delayed host` printed.
+        /// Your token from the host (or the host password in single-user mode).
         #[arg(long, env = "DELAYED_SECRET", hide_env_values = true)]
         secret: String,
         /// Ticket: JSON, @file or a file path.
@@ -89,7 +113,30 @@ async fn main() -> Result<()> {
             opencode,
             ticket_out,
             secret_key,
-        } => host::host(secret_key, port, opencode, ticket_out).await,
+            users,
+            dashboard_port,
+            log,
+            state,
+        } => {
+            host::host(host::HostOpts {
+                secret_key,
+                port,
+                opencode,
+                ticket_out,
+                users,
+                dashboard_port,
+                log,
+                state,
+            })
+            .await
+        }
+        Cmd::AddUser { name, users } => {
+            let token = config::add_user(&users, &name)?;
+            println!("added {name} to {}", users.display());
+            println!("their token (send it privately): {token}");
+            println!("edit {} to set their models and limits; a running host picks it up.", users.display());
+            Ok(())
+        }
         Cmd::Connect {
             secret,
             ticket,

@@ -16,6 +16,16 @@ pub(crate) struct Ticket {
     pub addrs: Vec<String>,
 }
 
+/// `n` random bytes from the OS RNG (via iroh's key generator), as hex.
+pub(crate) fn random_hex(n: usize) -> String {
+    let mut out = String::new();
+    while out.len() < n * 2 {
+        out.push_str(&hex::encode(SecretKey::generate().to_bytes()));
+    }
+    out.truncate(n * 2);
+    out
+}
+
 pub(crate) fn token_from(secret: &str) -> [u8; TOKEN_LEN] {
     Sha256::digest(secret.as_bytes()).into()
 }
