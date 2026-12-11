@@ -41,7 +41,9 @@ other machine? Copy the binary from `iroh-tunnel/target/release/` built on the
 same OS and CPU.
 
 **2. On the host**, set up OpenCode once (`opencode`, then `/connect` and
-`/models`), then start everything from a folder of your choice:
+`/models`), then start everything from a folder of your choice. To use this
+machine's Claude Code login instead of an API key, run `claude auth login`
+first and connect **Claude Agent** (see [Claude Agent](#claude-agent)):
 
 ```sh
 delayed host
@@ -59,6 +61,28 @@ opencode --server http://127.0.0.1:4096  # in a second terminal
 ```
 
 That's it. Ctrl-C on the host stops OpenCode and the tunnel together.
+
+### Claude Agent
+
+OpenCode's **Claude Agent** provider runs Claude Code *on the host* and uses
+that machine's login, so the other machine needs no Claude account of its own.
+
+```sh
+claude auth login                    # on the host, once
+opencode auth login claude-agent     # or /connect, then Claude Agent
+claude --version                     # must be 2.1.248 or newer
+```
+
+Model references come from Claude Code, such as `claude-agent/opus`. Effort
+levels are variants, so allow them with `variants = ["low", "medium", "high"]`.
+A subscription reports no per-request cost, so `daily_usd` never trips; cap
+these sessions with `daily_tokens` and `prompts_per_minute` instead.
+`delayed host` warns if `claude` is missing or too old, or if someone has a
+`daily_usd` limit that cannot work.
+
+> A subscription is still one person's account. This is the convenient path
+> for your own devices; see [Multiple people](#multiple-people) before
+> sharing it with anyone else.
 
 ## Architecture
 
@@ -136,7 +160,8 @@ sequenceDiagram
   about them from OpenCode's event stream.
 - **Usage:** OpenCode reports running token and cost totals per session. The
   gateway charges the growth since its last check to the session's owner.
-  Totals reset at 00:00 UTC.
+  Totals reset at 00:00 UTC. Subscription-backed `claude-agent` sessions report
+  no cost, so `daily_usd` cannot cap them; use `daily_tokens`.
 
 ## Multiple people
 
@@ -145,6 +170,9 @@ sequenceDiagram
 > is for one person, and letting others use it breaks Anthropic's terms,
 > whatever sits in front of it. Run the host's OpenCode on an API key (or
 > another provider billed per use) that you're allowed to share.
+>
+> `claude-agent/*` changes only the mechanism, not the rule: it is fine for
+> your own devices, but it is still one person's login.
 
 **Add a person.** This creates or extends `delayed.toml` and prints their
 token:
@@ -154,9 +182,17 @@ delayed add-user alice
 ```
 
 Send them `iroh-ticket.json` and their token privately. They run the same two
-commands as in the quick start, with their token as `--secret`. Once
-`delayed.toml` exists, only the people listed in it can get in. Use
-`admin = true` for your own devices.
+commands as in the quick start, with their token as `--secret`:
+
+```sh
+# on their machine
+delayed connect --secret <their token>          # leave running
+opencode --server http://127.0.0.1:4096         # second terminal
+```
+
+They don't need Claude, an API key, or any `opencode auth login`; the model and
+account stay on the host. Once `delayed.toml` exists, only the people listed in
+it can get in. Use `admin = true` for your own devices.
 
 **Set their limits** in `delayed.toml`. A running host applies changes within a
 few seconds:
@@ -167,9 +203,12 @@ name = "alice"
 token = "…"
 models = ["anthropic/claude-sonnet-*"]          # provider/model, * matches anything
 default_model = "anthropic/claude-sonnet-5-5"   # used when they don't pick one
+# This machine's Claude Code login instead:
+# models = ["claude-agent/*"]
+# default_model = "claude-agent/opus"
 variants = ["low", "medium"]                    # effort levels allowed
 daily_tokens = 1_000_000                        # resets 00:00 UTC
-daily_usd = 5.0
+daily_usd = 5.0                                 # only providers that report cost
 prompts_per_minute = 6
 workdir = "/home/me/shared/alice"               # every request runs here
 shell = false                                   # terminal and shell routes
@@ -178,6 +217,9 @@ permissions = [{ action = "bash", resource = "*", effect = "ask" }]
 blocked = false
 # admin = true                                  # no limits at all
 ```
+
+With `claude-agent/*` there is no reported cost, so `daily_usd` cannot cap
+those sessions; use `daily_tokens`.
 
 **What each person gets:**
 
